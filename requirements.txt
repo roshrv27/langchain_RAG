@@ -1,5 +1,12 @@
 pypdf
-langchain
+langchain<0.3
+langchain-core<0.3
 chromadb # Vector storage
+langchain-chroma
+langchain-ollama<0.2
+langchain-community<0.3
+langchain-aws<0.2
+rank-bm25 # BM25 keyword retrieval for hybrid search
+sentence-transformers # Cross-encoder re-ranking
 pytest
 boto3

@@ -1,6 +1,6 @@
 # 🔗 LangChain RAG Pipeline
 
-A **Retrieval-Augmented Generation (RAG)** pipeline built with [LangChain](https://www.langchain.com/), [ChromaDB](https://www.trychroma.com/), and [Ollama](https://ollama.com/). It ingests PDF documents, stores vector embeddings, and answers natural language queries grounded in your documents.
+A **Retrieval-Augmented Generation (RAG)** pipeline built with [LangChain](https://www.langchain.com/), [ChromaDB](https://www.trychroma.com/), and [Ollama](https://ollama.com/). It ingests PDF documents, stores vector embeddings, and answers natural language queries using an advanced multi-stage retrieval system.
 
 ---
 
@@ -10,18 +10,20 @@ A **Retrieval-Augmented Generation (RAG)** pipeline built with [LangChain](https
 flowchart LR
     subgraph Ingestion["📥 Ingestion Pipeline"]
         A["📄 PDF Documents"] --> B["📖 PyPDF Loader"]
-        B --> C["✂️ Text Splitter\n800 chars | 80 overlap"]
+        B --> C["✂️ Text Splitter\n1000 chars | 200 overlap"]
         C --> D["🧠 Embedding Model\nnomic-embed-text"]
         D --> E[("🗄️ ChromaDB\nVector Store")]
     end
 
-    subgraph Query["🔍 Query Pipeline"]
-        F["❓ User Query"] --> G["🧠 Embedding Model"]
-        G --> H{"📊 Similarity Search\nTop 5 Results"}
+    subgraph Query["🔍 Advanced Query Pipeline"]
+        F["❓ User Query"] --> G["🔄 Multi-Query Expansion"]
+        G --> H{"🔀 Hybrid Retrieval\nBM25 + Vector"}
         E --> H
-        H --> I["📝 Prompt Template"]
-        I --> J["🤖 Ollama LLM\nmistral"]
-        J --> K["💬 Response\n+ Sources"]
+        H --> I["📄 Context Expansion\nAdjacent Chunks"]
+        I --> J["⚖️ Cross-Encoder Re-ranking"]
+        J --> K["📝 Prompt Template"]
+        K --> L["🤖 Ollama LLM\nmistral"]
+        L --> M["💬 Response\n+ Sources"]
     end
 
     style Ingestion fill:#1a1a2e,stroke:#e94560,stroke-width:2px,color:#eee
@@ -57,6 +59,55 @@ flowchart TD
 
 ---
 
+## 🔄 Advanced Retrieval Pipeline
+
+The query pipeline uses a **5-stage retrieval strategy** for improved accuracy:
+
+```mermaid
+flowchart LR
+    subgraph Stage1["Stage 1: Hybrid Retrieval"]
+        A1["User Query"] --> B1["BM25 Keyword\nRetriever"]
+        A1 --> C1["Vector Similarity\nRetriever"]
+        B1 --> D1["Ensemble\n20 candidates"]
+        C1 --> D1
+    end
+
+    subgraph Stage2["Stage 2: Multi-Query"]
+        D1 --> E2["LLM generates\nquery variations"]
+    end
+
+    subgraph Stage3["Stage 3: Context Expansion"]
+        E2 --> F3["Fetch adjacent\nchunks"]
+    end
+
+    subgraph Stage4["Stage 4: Re-ranking"]
+        F3 --> G4["Cross-encoder\nms-marco-MiniLM"]
+        G4 --> H4["Score & sort"]
+    end
+
+    subgraph Stage5["Stage 5: Generation"]
+        H4 --> I5["Top 10 chunks"]
+        I5 --> J5["Mistral LLM"]
+        J5 --> K5["Final Answer"]
+    end
+
+    style Stage1 fill:#1a1a2e,stroke:#e94560,color:#eee
+    style Stage2 fill:#16213e,stroke:#0f3460,color:#eee
+    style Stage3 fill:#1a1a2e,stroke:#e94560,color:#eee
+    style Stage4 fill:#16213e,stroke:#0f3460,color:#eee
+    style Stage5 fill:#1a1a2e,stroke:#e94560,color:#eee
+```
+
+**Pipeline Details:**
+
+1. **Hybrid Retrieval**: Combines BM25 (keyword matching) and vector similarity search with equal weights (50/50), retrieving 20 initial candidates
+2. **Multi-Query Expansion**: Uses the LLM to generate multiple query variations for broader context coverage
+3. **Context Expansion**: Implements parent-document retrieval by fetching adjacent chunks from the same source/page
+4. **Cross-Encoder Re-ranking**: Scores all candidates using `cross-encoder/ms-marco-MiniLM-L-6-v2` for precise relevance ranking
+5. **Response Generation**: Uses the top 10 re-ranked chunks to generate the final answer
+
+---
+
 ## ⚙️ How It Works
 
 ```mermaid
@@ -65,20 +116,24 @@ sequenceDiagram
     participant CLI as 🖥️ CLI
     participant Embed as 🧠 Embeddings
     participant Chroma as 🗄️ ChromaDB
+    participant Retriever as 🔀 Retriever
     participant LLM as 🤖 Ollama (Mistral)
 
     Note over User, LLM: 📥 Ingestion Phase
     User->>CLI: python populate_database.py
     CLI->>CLI: Load PDFs from data/
-    CLI->>CLI: Split into 800-char chunks
+    CLI->>CLI: Split into 1000-char chunks
     CLI->>Embed: Generate embeddings
     Embed-->>Chroma: Store vectors + metadata
 
     Note over User, LLM: 🔍 Query Phase
     User->>CLI: python query_data.py "question"
-    CLI->>Embed: Embed the query
-    Embed->>Chroma: Similarity search (top 5)
-    Chroma-->>CLI: Return relevant chunks
+    CLI->>Retriever: Multi-query + Hybrid search
+    Retriever->>Chroma: Retrieve 20 candidates
+    Chroma-->>Retriever: Return chunks
+    Retriever->>Retriever: Expand context
+    Retriever->>Retriever: Re-rank with cross-encoder
+    Retriever-->>CLI: Top 10 chunks
     CLI->>LLM: Prompt with context + question
     LLM-->>User: 💬 Answer + Sources
 ```
@@ -126,6 +181,20 @@ python populate_database.py --reset
 python query_data.py "How much money does a player start with in Monopoly?"
 ```
 
+**Example Output:**
+```
+🔍 Step 1: Hybrid retrieval (BM25 + Vector)...
+🔄 Step 2: Multi-query expansion...
+   Retrieved 71 unique candidates
+📄 Step 3: Context expansion (adjacent chunks)...
+   Expanded to 152 chunks
+⚖️  Step 4: Re-ranking with cross-encoder...
+   Top 10 chunks selected
+🤖 Step 5: Generating response...
+Response: Each player starts with $1,500 in Monopoly...
+Sources: ['data/monopoly.pdf:6:2', 'data/monopoly.pdf:6:3', ...]
+```
+
 #### 3. Run Tests
 
 ```bash
@@ -142,9 +211,9 @@ pytest test_rag.py::test_monopoly_rules
 
 | Module | Description |
 |---|---|
-| `get_embedding_function.py` | Returns the embedding model (`nomic-embed-text` via Ollama). An AWS Bedrock alternative is available (commented out). |
-| `populate_database.py` | Loads PDFs from `data/`, splits them into chunks, and upserts into ChromaDB. Supports `--reset` flag. |
-| `query_data.py` | Accepts a query string, retrieves the top 5 similar chunks, and generates an answer using Ollama's `mistral` model. |
+| `get_embedding_function.py` | Returns the embedding model (`nomic-embed-text` via Ollama). AWS Bedrock alternative available (commented out). |
+| `populate_database.py` | Loads PDFs from `data/`, splits them into 1000-char chunks (200-char overlap), and upserts into ChromaDB. Chunk IDs use format `source:page:chunk_index`. Supports `--reset` flag. |
+| `query_data.py` | Advanced 5-stage retrieval: (1) Hybrid BM25+Vector search, (2) Multi-query expansion, (3) Context expansion with adjacent chunks, (4) Cross-encoder re-ranking, (5) Answer generation using Ollama's `mistral` model. |
 | `test_rag.py` | LLM-as-judge tests — queries the pipeline, then uses `mistral` to evaluate if the response matches expectations. |
 
 ---
@@ -172,13 +241,33 @@ flowchart LR
 
 ## 📌 Key Configuration
 
-- **Vector DB Path:** `chroma/`
-- **PDF Source Directory:** `data/`
-- **Chunk Size:** 800 characters
-- **Chunk Overlap:** 80 characters
-- **Retrieval Count:** Top 5 similar chunks
-- **LLM Model:** `mistral` (via Ollama)
-- **Embedding Model:** `nomic-embed-text` (via Ollama)
+| Parameter | Value | Description |
+|-----------|-------|-------------|
+| **Vector DB Path** | `chroma/` | ChromaDB storage directory |
+| **PDF Source Directory** | `data/` | Source PDF documents |
+| **Chunk Size** | 1000 characters | Text splitting size |
+| **Chunk Overlap** | 200 characters | Overlap between chunks |
+| **Initial Retrieval** | 20 candidates | Hybrid search results |
+| **Final Results** | 10 chunks | After re-ranking |
+| **Cross-Encoder Model** | `cross-encoder/ms-marco-MiniLM-L-6-v2` | Re-ranking model |
+| **LLM Model** | `mistral` | Via Ollama |
+| **Embedding Model** | `nomic-embed-text` | Via Ollama |
+
+---
+
+## 📦 Dependencies
+
+Core packages (see `requirements.txt` for full list):
+
+- `langchain` - LangChain framework
+- `langchain-chroma` - ChromaDB integration
+- `langchain-ollama` - Ollama LLM integration
+- `langchain-community` - Community retrievers (BM25)
+- `rank-bm25` - BM25 keyword retrieval for hybrid search
+- `sentence-transformers` - Cross-encoder re-ranking
+- `chromadb` - Vector storage
+- `pypdf` - PDF loading
+- `boto3` - AWS integration (for Bedrock embeddings)
 
 ---
 

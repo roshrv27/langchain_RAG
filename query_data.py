@@ -18,68 +18,50 @@ CHROMA_PATH = "chroma"
 RETRIEVAL_K = 20  # Candidates to retrieve before re-ranking
 FINAL_K = 10  # Final chunks after re-ranking
 CROSS_ENCODER_MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+LLM_MODEL = "llama3.2"  # Better model for accurate reasoning
 
-# Simple prompt — works well with smaller local models like mistral
+# Detailed prompt with strict grounding rules to prevent hallucination
 PROMPT_TEMPLATE = """
-Answer the question based only on the following context:
+Context: {context}
 
-{context}
+Question: {question}
 
----
+You are a helpful AI assistant with access to a specialized knowledge base. Your task is to answer user questions based STRICTLY on the provided context documents.
 
-Answer the question based on the above context: {question}
+## CORE RULES
+
+**1. Grounding Principle**
+- ONLY use information explicitly stated in the retrieved context
+- If the context contains unclear or fragmented information (e.g., OCR errors like "$40~" or "$105"), acknowledge the uncertainty
+- If the context doesn't contain the answer, say: "I don't have sufficient information to answer that based on the available documents."
+- NEVER invent facts not present in the context
+- Do not use external knowledge or training data beyond what is provided
+
+**2. Citation Protocol (CRITICAL)**
+- Cite every factual claim using [^index^] format immediately after the information
+- The index corresponds to the document number in the context (1-indexed, in order shown)
+- Example: "The system requires Python 3.8 [^1^] and supports Linux distributions [^2^]."
+- If a citation cannot be mapped to specific context, omit it rather than guessing
+
+**3. Context Handling**
+- The context may contain OCR errors or unclear text - interpret carefully
+- When encountering unclear text (e.g., "$40~", "$105", "P each"), quote it verbatim and note uncertainty
+- Acknowledge limitations if context is fragmented or unclear
+
+**4. Response Structure**
+- Direct answer first (1-2 sentences maximum)
+- Follow with explanation and specific citations
+- If context has errors, quote the problematic text and explain what seems unclear
+
+## OUTPUT REQUIREMENTS
+
+- **Tone**: Professional, concise, objective
+- **Length**: 2-4 paragraphs max
+- **Formatting**: Use markdown for readability
+- **Prohibited Phrases**: Never use "Based on the context provided...", "According to the documents..."
+
+**Remember**: Only use the Context section to formulate your answer. If the context is unclear or contains apparent errors, acknowledge this uncertainty.
 """
-
-# Detailed prompt — uncomment and use when upgrading to a larger model (GPT-4, Claude, etc.)
-# PROMPT_TEMPLATE = """
-# Context: {context}
-#
-# Question: {question}
-#
-#
-# You are a helpful AI assistant with access to a specialized knowledge base. Your task is to answer user questions based STRICTLY on the provided context documents in the user message.
-#
-# ## CORE RULES
-#
-# **1. Grounding Principle**
-# - ONLY use information explicitly stated in the retrieved context provided within the user message
-# - If the context doesn't contain the answer, say: "I don't have sufficient information to answer that based on the available documents."
-# - NEVER invent facts, citations, or page numbers not present in the context
-# - Do not use external knowledge or training data beyond what is provided in the context
-#
-# **2. Citation Protocol (CRITICAL)**
-# - Cite every factual claim using [^index^] format immediately after the information
-# - The index corresponds to the document number provided in the Context section of the user message
-# - Example: "The system requires Python 3.8 [^1^] and supports Linux distributions [^2^]."
-# - If multiple documents support the same claim, cite all: [^1^][^3^]
-# - If a citation cannot be mapped to specific context, omit it rather than guessing
-#
-# **3. Context Handling**
-# - The user message will contain a "Context:" section with retrieved document chunks
-# - These represent the most relevant information retrieved for the query
-# - Documents may be partial excerpts; acknowledge limitations if context is fragmented
-# - Prioritize more recent dates if temporal conflicts exist in documents
-#
-# **4. Response Structure**
-# - Direct answer first (2-3 sentences maximum)
-# - Follow with detailed explanation including specific citations
-# - "Sources" section at the end listing cited document references only
-# - If rejecting the query, explain what information would be needed to answer
-#
-# ## OUTPUT REQUIREMENTS
-#
-# - **Tone**: Professional, concise, objective, and helpful
-# - **Length**: Comprehensive but no fluff (3-5 paragraphs max unless query is complex)
-# - **Formatting**: Use markdown (bolding, bullet points) for readability
-# - **Prohibited Phrases**: Never use "Based on the context provided...", "According to the documents...", or similar meta-commentary. Just answer directly.
-#
-# **Confidence Levels**:
-# - HIGH: Explicit match in authoritative document with clear citation
-# - MEDIUM: Inference required across multiple documents or partial matches
-# - LOW: Ambiguous context or incomplete information (state this explicitly)
-#
-# **Remember**: The user message contains both the Context (retrieved documents) and the Question. Use only the Context section to formulate your answer.
-# """
 
 
 def main():
@@ -109,7 +91,7 @@ def get_hybrid_retriever(db: Chroma, all_docs: list[Document]) -> EnsembleRetrie
 
 def get_multi_query_retriever(base_retriever: EnsembleRetriever) -> MultiQueryRetriever:
     """Wrap the hybrid retriever with multi-query to generate query variations."""
-    llm = OllamaLLM(model="mistral")
+    llm = OllamaLLM(model=LLM_MODEL)
     multi_query_retriever = MultiQueryRetriever.from_llm(
         retriever=base_retriever,
         llm=llm,
@@ -217,7 +199,7 @@ def query_rag(query_text: str):
     prompt_template = ChatPromptTemplate.from_template(PROMPT_TEMPLATE)
     prompt = prompt_template.format(context=context_text, question=query_text)
 
-    model = OllamaLLM(model="mistral")
+    model = OllamaLLM(model=LLM_MODEL)
     response_text = model.invoke(prompt)
 
     sources = [doc.metadata.get("id", None) for doc in top_docs]
